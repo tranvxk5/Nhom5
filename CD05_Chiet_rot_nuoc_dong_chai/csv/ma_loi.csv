@@ -1,0 +1,8 @@
+ma_loi,ten_loi,ma_tram_phat_sinh,muc_do,huong_xu_ly
+L-01,"Chai bẩn, có dị vật",T1,nặng,loại bỏ
+L-02,Chiết thiếu thể tích,T2,nhẹ,loại bỏ
+L-03,Chiết tràn,T2,nhẹ,loại bỏ
+L-04,"Nắp lỏng, rò rỉ",T3,nặng,loại bỏ
+L-05,"Nhãn lệch, nhăn",T4,nhẹ,dán lại
+L-06,"In date mờ, sai",T4,nặng,dán nhãn lại
+L-07,"Thùng thiếu chai, móp",T5,nhẹ,đóng lại
