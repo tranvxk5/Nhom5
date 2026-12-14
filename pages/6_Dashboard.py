@@ -1,92 +1,123 @@
-"""Trang 6: M7 Dashboard điều hành & Xuất báo cáo ERP."""
 import os
-import pandas as pd
+
+import plotly.express as px
 import streamlit as st
 
-from db.database import query_df
-from services import equipment as E
-from services import kpi as K
-from services import quality as Q
+from db.database import BASE_DIR
+from services import equipment as E, kpi as K, quality as Q
 from ui import require_role, show_error, sidebar
 
-st.set_page_config(page_title="M7 Dashboard điều hành", layout="wide")
+
+st.set_page_config(page_title="Dashboard", layout="wide")
+
 sidebar()
-require_role("Quản đốc", "Kế hoạch viên")
+require_role("Quản đốc")
 
-st.title("M7 Dashboard Điều hành Sản xuất & Tích hợp ERP (CD05)")
+st.title("M7 Dashboard KPI")
+st.caption("Tổng hợp hiệu suất sản xuất, chất lượng, thiết bị (OEE) và xuất báo cáo ERP.")
 
-# 1. Thẻ chỉ số KPI tổng quan
+# ==================================================
+# 1. CÁC CHỈ SỐ KPI CHÍNH
+# ==================================================
 try:
-    summary = K.kpi_summary()
-    c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Thành phẩm đạt", f"{summary['thanh_pham_dat']:,}")
-    c2.metric("Tỷ lệ lỗi toàn tuyến", f"{summary['ty_le_loi']:.2%}")
-    c3.metric("Tỷ lệ đúng hạn (OTD)", f"{summary['ty_le_dung_han']:.1%}")
-    c4.metric("Lead time trung bình", f"{summary['lead_time_tb_phut']:,.1f} phút")
-except Exception as e:
-    show_error(e)
+    k = K.kpi_summary()
 
-st.markdown("---")
+    c = st.columns(4)
+    thanh_pham_dat = k.get("thanh_pham_dat", 0)
+    ty_le_loi = k.get("ty_le_loi")
+    ty_le_dung_han = k.get("ty_le_dung_han")
+    lead_time_tb = k.get("lead_time_tb_phut")
 
-# 2. Biểu đồ tình trạng lệnh & Tỷ lệ lỗi theo trạm
-col_left, col_right = st.columns(2)
+    c[0].metric(
+        "Thành phẩm đạt",
+        "-" if thanh_pham_dat is None else thanh_pham_dat,
+    )
+    c[1].metric(
+        "Tỷ lệ lỗi",
+        "-" if ty_le_loi is None else f"{ty_le_loi:.1%}",
+    )
+    c[2].metric(
+        "Giao đúng hạn",
+        "-" if ty_le_dung_han is None else f"{ty_le_dung_han:.0%}",
+    )
+    c[3].metric(
+        "Lead time TB (giờ)",
+        "-" if lead_time_tb is None else f"{lead_time_tb / 60:.1f}",
+    )
 
-with col_left:
-    st.subheader("Phân bố lệnh sản xuất theo trạng thái")
-    tt_dict = summary.get("lenh_theo_trang_thai", {}) if "summary" in locals() else {}
-    if not tt_dict:
-        st.info("Chưa có lệnh sản xuất nào trong hệ thống.")
-    else:
-        df_tt = pd.DataFrame({
-            "Trạng thái": list(tt_dict.keys()),
-            "Số lệnh": list(tt_dict.values())
-        })
-        st.bar_chart(df_tt, x="Trạng thái", y="Số lệnh")
+    st.divider()
 
-with col_right:
-    st.subheader("Tỷ lệ phế phẩm theo từng trạm (T1 → T5)")
-    try:
-        df_err = Q.defect_rate_by_station()
-        if df_err.empty or df_err["tong_san_luong"].sum() == 0:
-            st.info("Chưa có dữ liệu sản lượng hoàn thành tại các trạm.")
+    # ==================================================
+    # 2. BIỂU ĐỒ LỆNH THEO TRẠNG THÁI & OEE THEO TRẠM
+    # ==================================================
+    col_left, col_right = st.columns(2)
+
+    with col_left:
+        st.subheader("Số lệnh theo trạng thái")
+        lenh_trang_thai = k.get("lenh_theo_trang_thai")
+        if lenh_trang_thai:
+            st.bar_chart(lenh_trang_thai, use_container_width=True)
         else:
-            df_err["Tỷ lệ lỗi (%)"] = (df_err["ty_le_loi"] * 100.0).round(2)
-            st.bar_chart(df_err, x="ma_tram", y="Tỷ lệ lỗi (%)")
-    except Exception as e:
-        show_error(e)
+            st.info("Chưa có dữ liệu lệnh sản xuất theo trạng thái.")
 
-st.markdown("---")
+    with col_right:
+        st.subheader("OEE theo trạm")
+        tu, den = E.production_window()
+        if tu and den:
+            oee_df = E.oee_all(tu, den)
+            if oee_df is not None and not oee_df.empty:
+                fig_oee = px.bar(
+                    oee_df,
+                    x="ma_tram",
+                    y="OEE",
+                    range_y=[0, 1],
+                    labels={"ma_tram": "Trạm", "OEE": "OEE"},
+                )
+                fig_oee.update_layout(yaxis_tickformat=".0%")
+                st.plotly_chart(fig_oee, use_container_width=True)
+            else:
+                st.info("Chưa có dữ liệu OEE trong khoảng thời gian sản xuất.")
+        else:
+            st.info("Chưa có dữ liệu sản xuất để tính OEE.")
 
-# 3. Kết quả hoàn thành đơn hàng & Lead time
-st.subheader("Báo cáo tiến độ & Lead time các lệnh đã hoàn thành")
+except Exception as exc:
+    show_error(exc)
+
+st.divider()
+
+# ==================================================
+# 3. TỶ LỆ LỖI THEO TRẠM & KẾT QUẢ TỪNG LỆNH
+# ==================================================
+st.subheader("Tỷ lệ lỗi theo trạm")
 try:
-    df_res = K.order_results()
-    if df_res.empty:
-        st.info("Chưa có lệnh sản xuất nào hoàn thành qua cả 5 trạm.")
+    defect_df = Q.defect_rate_by_station()
+    if defect_df is not None and not defect_df.empty:
+        st.dataframe(defect_df, use_container_width=True, hide_index=True)
     else:
-        st.dataframe(df_res, use_container_width=True, hide_index=True)
-except Exception as e:
-    show_error(e)
+        st.info("Chưa có dữ liệu tỷ lệ lỗi theo trạm.")
+except Exception as exc:
+    show_error(exc)
 
-# 4. Tổng hợp tiêu hao vật tư & Xuất báo cáo ERP
-st.markdown("---")
-st.subheader("Xuất báo cáo sản lượng & tiêu hao vật tư về ERP")
+st.subheader("Kết quả từng lệnh")
+try:
+    res = K.order_results()
+    if res is not None and not res.empty:
+        st.dataframe(res, use_container_width=True, hide_index=True)
+    else:
+        st.info("Chưa có dữ liệu kết quả lệnh sản xuất.")
+except Exception as exc:
+    show_error(exc)
 
-c_exp1, c_exp2 = st.columns([2, 1])
-export_path = c_exp1.text_input("Đường dẫn file xuất CSV trên máy chủ", value="data/erp_export_cd05.csv")
-
-if c_exp2.button("Xuất file báo cáo ERP", type="primary", use_container_width=True):
+# ==================================================
+# 4. XUẤT BÁO CÁO VỀ ERP
+# ==================================================
+st.divider()
+if st.button("Xuất báo cáo về ERP (CSV)", type="primary"):
     try:
-        df_erp = K.export_erp_report(export_path)
-        st.success(f"Đã xuất thành công báo cáo gồm **{len(df_erp)}** lệnh ra file `{export_path}`!")
-        st.dataframe(df_erp, use_container_width=True, hide_index=True)
-
-        csv_bytes = df_erp.to_csv(index=False, encoding="utf-8-sig").encode("utf-8-sig")
-        st.download_button(
-            label="Tải trực tiếp file CSV về máy",
-            data=csv_bytes,
-            file_name=os.path.basename(export_path),
-            mime="text/csv",
-        )
-    except Exception as e:
-        show_error(e)
+        erp_dir = os.path.join(BASE_DIR, "data")
+        os.makedirs(erp_dir, exist_ok=True)
+        path = os.path.join(erp_dir, "bao_cao_erp.csv")
+        K.export_erp_report(path)
+        st.success(f"Đã xuất báo cáo ERP thành công: {path}")
+    except Exception as exc:
+        show_error(exc)
